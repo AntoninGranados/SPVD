@@ -10,7 +10,7 @@ from pclab.utils import def_device
 
 from torcheval.metrics import Mean
 
-__all__ = ['DDPMCB', 'FMCB', 'CheckpointCB', 'GradientClipCB', 'DeviceCBSparse', 'LossCB']
+__all__ = ['DDPMCB', 'CheckpointCB', 'GradientClipCB', 'DeviceCBSparse', 'LossCB']
 
 class DDPMCB(Callback):
     '''
@@ -101,7 +101,7 @@ class LossCB(Callback):
 
     def after_epoch(self, learn):
         log = {k:f'{v.compute():.3f}' for k,v in self.all_metrics.items()}
-        log['epoch'] = str(learn.epoch)
+        log['epoch'] = learn.epoch
         log['train'] = 'train' if learn.model.training else 'eval'
         self._log(log)
 
@@ -109,3 +109,11 @@ class LossCB(Callback):
         x,y,*_ = learn.batch
         #for m in self.metrics.values(): m.update(to_cpu(learn.preds), y)
         self.loss.update(to_cpu(learn.loss), weight=2)
+
+class LossCBStr(LossCB):
+
+    def after_epoch(self, learn):
+        log = {k:f'{v.compute():.3f}' for k,v in self.all_metrics.items()}
+        log['epoch'] = str(learn.epoch)
+        log['train'] = 'train' if learn.model.training else 'eval'
+        self._log(log)

@@ -261,7 +261,7 @@ class SparseSchedulerGPU(SparseScheduler):
 
     def torch2sparse(self, pts:torch.Tensor, shape):
         pts = pts.reshape(shape)
-        
+
         coords = pts[..., :3] # In case points have additional features
         coords = coords - coords.min(dim=1, keepdim=True).values
         coords, indices = batch_sparse_quantize_torch(coords, voxel_size=self.pres, return_index=True, return_batch_index=False)
@@ -289,17 +289,18 @@ class DDIMSparseSchedulerGPU(SparseSchedulerGPU):
         strategy = DDIM(beta_min=beta_min, beta_max=beta_max, n_steps=n_steps, mode=mode, s_steps=s_steps, s_mode=s_mode)
         super().__init__(strategy, save_process=save_process, pres=pres)
 
-class FMSparseSchedulerGPU(SparseSchedulerGPU):
-    def __init__(self, n_steps=50, solver='euler', time_scale=1000., pres=1e-5, save_process=False):
-        strategy = FM(n_steps=n_steps, solver=solver, time_scale=time_scale)
-        super().__init__(strategy, save_process=save_process, pres=pres)
+class TrackedSparseSchedulerGPU(SparseSchedulerGPU):
+
+    order = None
 
     def create_noise(self, shape, device):
+        self.order = None
         x_t = super().create_noise(shape, device)
         self.order = torch.arange(x_t.F.shape[0], device=device)
         return x_t
 
     def get_pc(self, x_t, shape):
+        # put the points back in the order they had at the start
         pc = x_t.F.detach().cpu()
         out = torch.empty_like(pc)
         out[self.order.cpu()] = pc
@@ -310,6 +311,22 @@ class FMSparseSchedulerGPU(SparseSchedulerGPU):
         coords = pts - pts.min(dim=1, keepdim=True).values
         coords, indices = batch_sparse_quantize_torch(coords, voxel_size=self.pres, return_index=True, return_batch_index=False)
         return SparseTensor(coords=coords, feats=pts.view(-1, 3)[indices]), indices
+
+    def torch2sparse(self, pts:torch.Tensor, shape):
+        x, indices = self.quantize(pts, shape)
+
+        # keep track of each point after the voxel sorting
+        if self.order is not None: self.order = self.order[indices]
+
+        return x.to(pts.device)
+
+class TrackedDDIMSparseSchedulerGPU(TrackedSparseSchedulerGPU, DDIMSparseSchedulerGPU):
+    pass
+
+class FMSparseSchedulerGPU(TrackedSparseSchedulerGPU):
+    def __init__(self, n_steps=50, solver='euler', time_scale=1000., pres=1e-5, save_process=False):
+        strategy = FM(n_steps=n_steps, solver=solver, time_scale=time_scale)
+        super().__init__(strategy, save_process=save_process, pres=pres)
 
     def predict(self, model, x_t, t, emb, bs, device):
         t_batch = torch.full((bs,), float(t) * self.strategy.time_scale, device=device)

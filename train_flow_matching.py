@@ -14,7 +14,7 @@ dls = DataLoaders(train_dl, valid_dl)
 
 
 from pclab.learner import *
-from utils.callbacks import FMCB, DeviceCBSparse, LossCB, GradientClipCB, CheckpointCB
+from utils.callbacks import FMCB, DeviceCBSparse, LossCBStr, GradientClipCB, CheckpointCB
 
 lr = 0.0001
 epochs = int(sys.argv[2])
@@ -29,7 +29,7 @@ sched = partial(torch.optim.lr_scheduler.OneCycleLR, max_lr=lr, total_steps = to
 # Callbacks
 fm_cb = FMCB()
 checkpoint_cb = CheckpointCB(100, 'fm_car')
-cbs = [fm_cb, DeviceCBSparse(), ProgressCB(plot=False), LossCB(), GradientClipCB(), checkpoint_cb, BatchSchedCB(sched)]
+cbs = [fm_cb, DeviceCBSparse(), ProgressCB(plot=False), LossCBStr(), GradientClipCB(), checkpoint_cb, BatchSchedCB(sched)]
 
 learn = TrainLearner(model, dls, nn.MSELoss(), lr=lr, cbs=cbs, opt_func=torch.optim.Adam)
 learn.fit(epochs)
