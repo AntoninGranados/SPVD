@@ -109,6 +109,19 @@ class DDIM(DDPMBase):
         
         return x_t
 
+class FM(SchedulingStrategy):
+
+    def __init__(self, n_steps=50, solver='euler', time_scale=1000.):
+        assert solver in ['euler', 'heun'], solver
+        self.n_steps, self.solver, self.time_scale = n_steps, solver, time_scale
+
+        # time goes from 1 (noise) to 0 (data)
+        self.ts = torch.linspace(1., 0., n_steps + 1)
+
+    @property
+    def steps(self):
+        return self.ts[:-1]
+
 class SchedulerBase:
 
     def __init__(self, strategy:SchedulingStrategy, save_process=False):
@@ -275,4 +288,52 @@ class DDIMSparseSchedulerGPU(SparseSchedulerGPU):
     def __init__(self, beta_min=0.0001, beta_max=0.02, n_steps=1000, s_steps=100, s_mode='linear', mode='linear', pres=1e-5, save_process=False):
         strategy = DDIM(beta_min=beta_min, beta_max=beta_max, n_steps=n_steps, mode=mode, s_steps=s_steps, s_mode=s_mode)
         super().__init__(strategy, save_process=save_process, pres=pres)
+
+class FMSparseSchedulerGPU(SparseSchedulerGPU):
+    def __init__(self, n_steps=50, solver='euler', time_scale=1000., pres=1e-5, save_process=False):
+        strategy = FM(n_steps=n_steps, solver=solver, time_scale=time_scale)
+        super().__init__(strategy, save_process=save_process, pres=pres)
+
+    def create_noise(self, shape, device):
+        x_t = super().create_noise(shape, device)
+        self.order = torch.arange(x_t.F.shape[0], device=device)
+        return x_t
+
+    def get_pc(self, x_t, shape):
+        pc = x_t.F.detach().cpu()
+        out = torch.empty_like(pc)
+        out[self.order.cpu()] = pc
+        return out.reshape(shape)
+
+    def quantize(self, pts, shape):
+        pts = pts.reshape(shape)
+        coords = pts - pts.min(dim=1, keepdim=True).values
+        coords, indices = batch_sparse_quantize_torch(coords, voxel_size=self.pres, return_index=True, return_batch_index=False)
+        return SparseTensor(coords=coords, feats=pts.view(-1, 3)[indices]), indices
+
+    def predict(self, model, x_t, t, emb, bs, device):
+        t_batch = torch.full((bs,), float(t) * self.strategy.time_scale, device=device)
+        return model((x_t, t_batch)) if emb is None else model((x_t, t_batch, emb))
+
+    def sample_step(self, model, x_t, t, i, emb, shape, device):
+        bs = shape[0]
+        dt = float(self.strategy.ts[i + 1] - t)
+
+        # euler step
+        v = self.predict(model, x_t, t, emb, bs, device)
+        x_next = x_t.F + dt * v
+        order = self.order
+
+        # heun correction
+        if self.strategy.solver == 'heun':
+            x_pred, indices = self.quantize(x_next, shape)
+            v_next = self.predict(model, x_pred, self.strategy.ts[i + 1], emb, bs, device)
+            x_next = x_t.F[indices] + dt * 0.5 * (v[indices] + v_next)
+            order = order[indices]
+
+        # keep track of each point after the voxel sorting
+        x_next, indices = self.quantize(x_next, shape)
+        self.order = order[indices]
+
+        return x_next.to(device)
 

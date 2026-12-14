@@ -40,3 +40,23 @@ class NoiseSchedulerDDPM:
         xt = np.sqrt(ᾱ_t)*x0 + np.sqrt(1-ᾱ_t)*ε
 
         return xt, t, ε
+
+
+class NoiseSchedulerFM:
+
+    def __init__(self, clamp=None):
+        self.clamp = clamp
+
+    def __call__(self, x0):
+
+        # select random time
+        t = random.random()
+
+        # random noise
+        ε = torch.randn(x0.shape)
+        if self.clamp is not None: ε = ε.clamp(-self.clamp, self.clamp)
+
+        # interpolate noise
+        xt = (1 - t)*x0 + t*ε
+
+        return xt, t, ε - x0

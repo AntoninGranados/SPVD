@@ -10,19 +10,30 @@ from pclab.utils import def_device
 
 from torcheval.metrics import Mean
 
-__all__ = ['DDPMCB', 'CheckpointCB', 'GradientClipCB', 'DeviceCBSparse', 'LossCB']
+__all__ = ['DDPMCB', 'FMCB', 'CheckpointCB', 'GradientClipCB', 'DeviceCBSparse', 'LossCB']
 
 class DDPMCB(Callback):
     '''
-    This is the base DDPC callback, used for the generation task. 
+    This is the base DDPC callback, used for the generation task.
     Other tasks like super-resolution and completion use a different version.
     '''
-    def before_batch(self, learn): 
+    def before_batch(self, learn):
         pts = learn.batch['input']
         t = torch.tensor(learn.batch['t'])
         noise = learn.batch['noise']
         inp = (pts, t)
         learn.batch = (inp, noise.F)
+
+class FMCB(Callback):
+    def __init__(self, time_scale=1000.):
+        self.time_scale = time_scale
+
+    def before_batch(self, learn):
+        pts = learn.batch['input']
+        t = torch.tensor(learn.batch['t']) * self.time_scale
+        velocity = learn.batch['noise']
+        inp = (pts, t)
+        learn.batch = (inp, velocity.F)
 
 
 
@@ -32,33 +43,33 @@ class CheckpointCB(Callback):
         self.path = path
         self.replace_checkpoints = replace_checkpoints
         self.run_name, self.run_params = run_name, run_params
-    
+
     def after_epoch(self, learn):
         if (learn.epoch + 1) % self.epoch_step == 0: # do not save a checkpoint at epoch 0
             self.run_params['c_epoch'] = learn.epoch + 1
             subfix = '.pt' if self.replace_checkpoints else f'_{learn.epoch+1}.pt'
-            path = os.path.join(self.path, self.run_name + subfix) 
-            
+            path = os.path.join(self.path, self.run_name + subfix)
+
             torch.save({
-                'run_params':self.run_params, 
+                'run_params':self.run_params,
                 'state_dict':learn.model.state_dict()
             }, path)
-    
+
     def after_fit(self, learn):
         # save a checkpoint after training is completed
         self.run_params['c_epoch'] = learn.epoch + 1
         subfix = '.pt'
-        path = os.path.join(self.path, self.run_name + subfix) 
-            
+        path = os.path.join(self.path, self.run_name + subfix)
+
         torch.save({
-            'run_params':self.run_params, 
+            'run_params':self.run_params,
             'state_dict':learn.model.state_dict()
         }, path)
 
 class GradientClipCB(Callback):
     def __init__(self, clip_value=10.0):
         self.clip_value = clip_value
-    
+
     def after_backward(self, learn):
         torch.nn.utils.clip_grad_norm_(learn.model.parameters(), self.clip_value)
 
@@ -90,7 +101,7 @@ class LossCB(Callback):
 
     def after_epoch(self, learn):
         log = {k:f'{v.compute():.3f}' for k,v in self.all_metrics.items()}
-        log['epoch'] = learn.epoch
+        log['epoch'] = str(learn.epoch)
         log['train'] = 'train' if learn.model.training else 'eval'
         self._log(log)
 
